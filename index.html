@@ -96,3 +96,364 @@
 
     .time { font-size: 1.2rem; font-weight: bold; }
     .badge { background: #334155; padding: 4px 10px; border-radius: 20px; font-size: 0.8rem; }
+    .badge.full { background: #991b1b; color: #fecaca; }
+
+    .form-group { display: flex; gap: 8px; margin-bottom: 12px; }
+    input[type="text"] {
+      flex: 1;
+      padding: 10px;
+      border-radius: 6px;
+      border: 1px solid #475569;
+      background: #0f172a;
+      color: #fff;
+      font-size: 0.95rem;
+    }
+    input[type="text"]:focus { outline: 2px solid var(--accent); }
+
+    .btn-submit {
+      padding: 10px 14px;
+      border-radius: 6px;
+      border: none;
+      background-color: var(--accent);
+      color: white;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-submit:hover { background-color: var(--accent-hover); }
+    .btn-submit:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    .attendees-list { list-style: none; display: flex; flex-direction: column; gap: 6px; }
+    .attendee-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: #0f172a;
+      padding: 8px 10px;
+      border-radius: 6px;
+      font-size: 0.9rem;
+    }
+    .btn-cancel {
+      background: transparent;
+      color: var(--danger);
+      padding: 2px 6px;
+      font-size: 0.8rem;
+      border: none;
+      cursor: pointer;
+    }
+    .loading-text {
+      text-align: center;
+      color: var(--subtext);
+      padding: 20px;
+      font-size: 0.95rem;
+    }
+  </style>
+</head>
+<body>
+
+  <header>
+    <h1>Workout Cervinia 🏔️</h1>
+    <p>Select day and time slot for upcoming workout sessions.</p>
+  </header>
+
+  <div class="container">
+    <div class="step-card">
+      <div class="step-title">Select Available Day</div>
+      <div id="days-container" class="days-grid"></div>
+    </div>
+
+    <div id="slots-container">
+      <div class="loading-text">Loading live availability...</div>
+    </div>
+  </div>
+
+  <script>
+    // --- FIREBASE DATABASE URL ---
+    const FIREBASE_DB_URL = "https://workout-cervinia-default-rtdb.europe-west1.firebasedatabase.app";
+
+    // --- EMAILJS CONFIGURATION ---
+    const EMAILJS_PUBLIC_KEY = "puwNNWhFY_Bn07wU6";
+    const EMAILJS_SERVICE_ID = "service_fqd23dt";
+    const EMAILJS_TEMPLATE_ID = "template_gzhcw2w";
+
+    emailjs.init(EMAILJS_PUBLIC_KEY);
+
+    function sendNotification(action, name, date, slot) {
+      const templateParams = {
+        action: action,
+        user_name: name,
+        booking_date: date,
+        booking_slot: slot
+      };
+
+      emailjs.send(EMAILJS_SERVICE_ID, EMAILJS_TEMPLATE_ID, templateParams)
+        .then(() => console.log('Notification email sent successfully!'))
+        .catch(err => console.error('Failed to send email:', err));
+    }
+
+    const MAX_CAPACITY = 6;
+    const SLOTS = ["14:00", "16:30", "17:30", "18:30", "19:40"];
+
+    // --- 1. DATE SPECIFICHE BLOCCATE (YYYY-MM-DD) ---
+    const BLOCKED_DATES = [
+      "2026-12-25",
+      "2027-01-01"
+    ];
+
+    // --- 2. DATE EXTRA ABILITATE / NATALIZIE (YYYY-MM-DD) ---
+    const EXTRA_DATES = [
+      "2026-12-07",
+      "2026-12-08",
+      "2026-12-23",
+      "2026-12-24",
+      "2026-12-26",
+      "2026-12-28",
+      "2026-12-29",
+      "2026-12-30",
+      "2027-01-02",
+      "2027-01-04",
+      "2027-01-05",
+      "2027-01-06"
+    ];
+
+    // --- 3. ORARI SPECIFICI BLOCCATI PER DATA (YYYY-MM-DD: ["HH:MM"]) ---
+    const BLOCKED_SLOTS = {
+      "2026-11-29": ["16:30", "19:40"]
+    };
+
+    let selectedDateStr = "";
+    let cachedBookings = {};
+
+    function formatDate(dateObj) {
+      const year = dateObj.getFullYear();
+      const month = String(dateObj.getMonth() + 1).padStart(2, '0');
+      const day = String(dateObj.getDate()).padStart(2, '0');
+      return `${year}-${month}-${day}`;
+    }
+
+    function getAvailableDays() {
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+
+      const currentDay = today.getDay();
+      const daysMap = new Map();
+
+      if (currentDay === 0) {
+        // Se oggi è domenica: mostra oggi (domenica) e il sabato della settimana prossima
+        const sunday = new Date(today);
+        const nextSaturday = new Date(today);
+        nextSaturday.setDate(today.getDate() + 6);
+
+        daysMap.set(formatDate(sunday), sunday);
+        daysMap.set(formatDate(nextSaturday), nextSaturday);
+      } else {
+        // Dal lunedì al sabato: mostra il prossimo sabato e la domenica successiva
+        const daysUntilSaturday = 6 - currentDay;
+        const saturday = new Date(today);
+        saturday.setDate(today.getDate() + daysUntilSaturday);
+
+        const sunday = new Date(saturday);
+        sunday.setDate(saturday.getDate() + 1);
+
+        daysMap.set(formatDate(saturday), saturday);
+        daysMap.set(formatDate(sunday), sunday);
+      }
+
+      // Controlla i prossimi 10 giorni (incluso oggi) per le date extra
+      for (let i = 0; i < 10; i++) {
+        const checkDate = new Date(today);
+        checkDate.setDate(today.getDate() + i);
+        const dateStr = formatDate(checkDate);
+
+        if (EXTRA_DATES.includes(dateStr)) {
+          daysMap.set(dateStr, checkDate);
+        }
+      }
+
+      // Filtra solo date da oggi in poi e ordina cronologicamente
+      return Array.from(daysMap.values())
+        .filter(dateObj => dateObj >= today)
+        .sort((a, b) => a - b);
+    }
+
+    async function fetchBookingsFromFirebase() {
+      try {
+        const response = await fetch(`${FIREBASE_DB_URL}/bookings.json`);
+        const data = await response.json();
+        cachedBookings = data || {};
+      } catch (error) {
+        console.error("Error fetching bookings:", error);
+      }
+      renderSlots();
+    }
+
+    async function saveDateSlotToFirebase(dateStr, slot, list) {
+      try {
+        await fetch(`${FIREBASE_DB_URL}/bookings/${dateStr}/${slot}.json`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(list)
+        });
+      } catch (error) {
+        console.error("Error saving booking:", error);
+        alert("Connection error while saving. Please try again.");
+      }
+    }
+
+    function renderDaysSelector() {
+      const container = document.getElementById('days-container');
+      container.innerHTML = '';
+
+      const availableDays = getAvailableDays();
+      const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+      const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+      selectedDateStr = "";
+      for (let dateObj of availableDays) {
+        const dStr = formatDate(dateObj);
+        if (!BLOCKED_DATES.includes(dStr)) {
+          selectedDateStr = dStr;
+          break;
+        }
+      }
+
+      availableDays.forEach((dateObj) => {
+        const dateStr = formatDate(dateObj);
+        const isBlocked = BLOCKED_DATES.includes(dateStr);
+        const displayDayName = dayNames[dateObj.getDay()];
+        const displayDate = `${dateObj.getDate()} ${monthNames[dateObj.getMonth()]}`;
+
+        const btn = document.createElement('button');
+        const isSelected = dateStr === selectedDateStr;
+        btn.className = 'day-btn' + (isSelected ? ' selected' : '');
+
+        if (isBlocked) {
+          btn.disabled = true;
+        }
+
+        btn.innerHTML = `
+          <span class="day-label">${displayDayName} ${isBlocked ? '(Unavailable)' : ''}</span>
+          <span class="day-date">${displayDate}</span>
+        `;
+
+        if (!isBlocked) {
+          btn.onclick = () => {
+            document.querySelectorAll('.day-btn').forEach(b => b.classList.remove('selected'));
+            btn.classList.add('selected');
+            selectedDateStr = dateStr;
+            renderSlots();
+          };
+        }
+
+        container.appendChild(btn);
+      });
+
+      fetchBookingsFromFirebase();
+    }
+
+    async function addBooking(slot, inputId) {
+      const input = document.getElementById(inputId);
+      const name = input.value.trim();
+      if (!name || !selectedDateStr) return;
+
+      input.disabled = true;
+
+      // Ricarica i dati aggiornati prima di scrivere per evitare sovrascritture simultanee
+      await fetchBookingsFromFirebase();
+
+      if (!cachedBookings[selectedDateStr]) cachedBookings[selectedDateStr] = {};
+      if (!cachedBookings[selectedDateStr][slot]) cachedBookings[selectedDateStr][slot] = [];
+
+      const currentList = Array.isArray(cachedBookings[selectedDateStr][slot])
+        ? cachedBookings[selectedDateStr][slot]
+        : Object.values(cachedBookings[selectedDateStr][slot]);
+
+      if (currentList.length < MAX_CAPACITY) {
+        currentList.push(name);
+        cachedBookings[selectedDateStr][slot] = currentList;
+        
+        await saveDateSlotToFirebase(selectedDateStr, slot, currentList);
+        sendNotification("NUOVA PRENOTAZIONE", name, selectedDateStr, slot);
+        
+        input.value = '';
+        renderSlots();
+      } else {
+        alert("Sorry, this slot just filled up!");
+        renderSlots();
+      }
+    }
+
+    async function removeBooking(slot, index) {
+      await fetchBookingsFromFirebase();
+
+      if (cachedBookings[selectedDateStr] && cachedBookings[selectedDateStr][slot]) {
+        const currentList = Array.isArray(cachedBookings[selectedDateStr][slot])
+          ? cachedBookings[selectedDateStr][slot]
+          : Object.values(cachedBookings[selectedDateStr][slot]);
+
+        const removedName = currentList[index];
+        if (!removedName) return;
+
+        currentList.splice(index, 1);
+        cachedBookings[selectedDateStr][slot] = currentList;
+
+        await saveDateSlotToFirebase(selectedDateStr, slot, currentList);
+        sendNotification("CANCELLAZIONE", removedName, selectedDateStr, slot);
+        renderSlots();
+      }
+    }
+
+    function renderSlots() {
+      const container = document.getElementById('slots-container');
+      container.innerHTML = '';
+
+      if (!selectedDateStr) {
+        container.innerHTML = '<div class="loading-text">No sessions available for the selected period.</div>';
+        return;
+      }
+
+      const dateBookings = cachedBookings[selectedDateStr] || {};
+      const blockedSlotsForDate = BLOCKED_SLOTS[selectedDateStr] || [];
+
+      SLOTS.forEach((slot, index) => {
+        const rawList = dateBookings[slot] || [];
+        const list = Array.isArray(rawList) ? rawList : Object.values(rawList);
+        
+        const isSlotBlocked = blockedSlotsForDate.includes(slot);
+        const isFull = isSlotBlocked || (list.length >= MAX_CAPACITY);
+        const available = MAX_CAPACITY - list.length;
+        const inputId = `input-${index}`;
+
+        const card = document.createElement('div');
+        card.className = 'slot-card';
+        card.innerHTML = `
+          <div class="slot-header">
+            <span class="time">${slot}</span>
+            <span class="badge ${isFull ? 'full' : ''}">
+              ${isSlotBlocked ? 'Not Available' : (isFull ? 'Fully Booked' : `${available} spots available`)}
+            </span>
+          </div>
+
+          <div class="form-group">
+            <input type="text" id="${inputId}" placeholder="${isSlotBlocked ? 'Session unavailable' : 'Enter your name'}" ${isFull ? 'disabled' : ''}>
+            <button class="btn-submit" onclick="addBooking('${slot}', '${inputId}')" ${isFull ? 'disabled' : ''}>Book</button>
+          </div>
+
+          <ul class="attendees-list">
+            ${list.map((name, i) => `
+              <li class="attendee-item">
+                <span>👤 ${name}</span>
+                <button class="btn-cancel" onclick="removeBooking('${slot}', ${i})">Cancel</button>
+              </li>
+            `).join('')}
+          </ul>
+        `;
+        container.appendChild(card);
+      });
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+      renderDaysSelector();
+    });
+  </script>
+</body>
+</html>
