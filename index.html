@@ -137,8 +137,12 @@
       color: var(--danger);
       padding: 2px 6px;
       font-size: 0.8rem;
-      border: none;
+      border: 1px solid var(--danger);
+      border-radius: 4px;
       cursor: pointer;
+    }
+    .btn-cancel:hover {
+      background: rgba(239, 68, 68, 0.15);
     }
     .loading-text {
       text-align: center;
@@ -217,11 +221,28 @@
 
     // --- 3. ORARI SPECIFICI BLOCCATI PER DATA (YYYY-MM-DD: ["HH:MM"]) ---
     const BLOCKED_SLOTS = {
-      "2026-12-08": [ "14:00"]
+      "2026-12-08": ["14:00"]
     };
 
     let selectedDateStr = "";
     let cachedBookings = {};
+
+    // --- GESTIONE PROPRIETÀ PRENOTAZIONI TRAMITE LOCALSTORAGE ---
+    function getStorageKey(dateStr, slot, name) {
+      return `wc_booking_${dateStr}_${slot}_${name.trim().toLowerCase()}`;
+    }
+
+    function markAsMyBooking(dateStr, slot, name) {
+      localStorage.setItem(getStorageKey(dateStr, slot, name), "true");
+    }
+
+    function isMyBooking(dateStr, slot, name) {
+      return localStorage.getItem(getStorageKey(dateStr, slot, name)) === "true";
+    }
+
+    function removeMyBookingMark(dateStr, slot, name) {
+      localStorage.removeItem(getStorageKey(dateStr, slot, name));
+    }
 
     function formatDate(dateObj) {
       const year = dateObj.getFullYear();
@@ -238,7 +259,6 @@
       const daysMap = new Map();
 
       if (currentDay === 0) {
-        // Se oggi è domenica: mostra oggi (domenica) e il sabato della settimana prossima
         const sunday = new Date(today);
         const nextSaturday = new Date(today);
         nextSaturday.setDate(today.getDate() + 6);
@@ -246,7 +266,6 @@
         daysMap.set(formatDate(sunday), sunday);
         daysMap.set(formatDate(nextSaturday), nextSaturday);
       } else {
-        // Dal lunedì al sabato: mostra il prossimo sabato e la domenica successiva
         const daysUntilSaturday = 6 - currentDay;
         const saturday = new Date(today);
         saturday.setDate(today.getDate() + daysUntilSaturday);
@@ -258,7 +277,6 @@
         daysMap.set(formatDate(sunday), sunday);
       }
 
-      // Controlla i prossimi 10 giorni (incluso oggi) per le date extra
       for (let i = 0; i < 10; i++) {
         const checkDate = new Date(today);
         checkDate.setDate(today.getDate() + i);
@@ -269,7 +287,6 @@
         }
       }
 
-      // Filtra solo date da oggi in poi e ordina cronologicamente
       return Array.from(daysMap.values())
         .filter(dateObj => dateObj >= today)
         .sort((a, b) => a - b);
@@ -357,7 +374,6 @@
 
       input.disabled = true;
 
-      // Ricarica i dati aggiornati prima di scrivere per evitare sovrascritture simultanee
       await fetchBookingsFromFirebase();
 
       if (!cachedBookings[selectedDateStr]) cachedBookings[selectedDateStr] = {};
@@ -367,11 +383,24 @@
         ? cachedBookings[selectedDateStr][slot]
         : Object.values(cachedBookings[selectedDateStr][slot]);
 
+      // Evita duplicati con lo stesso nome nello stesso slot
+      const alreadyBooked = currentList.some(existingName => existingName.trim().toLowerCase() === name.toLowerCase());
+      if (alreadyBooked) {
+        alert("This name is already registered for this time slot.");
+        input.disabled = false;
+        renderSlots();
+        return;
+      }
+
       if (currentList.length < MAX_CAPACITY) {
         currentList.push(name);
         cachedBookings[selectedDateStr][slot] = currentList;
         
         await saveDateSlotToFirebase(selectedDateStr, slot, currentList);
+        
+        // Salva il permesso di cancellazione sul browser dell'utente
+        markAsMyBooking(selectedDateStr, slot, name);
+        
         sendNotification("NUOVA PRENOTAZIONE", name, selectedDateStr, slot);
         
         input.value = '';
@@ -393,10 +422,22 @@
         const removedName = currentList[index];
         if (!removedName) return;
 
+        // Controllo di sicurezza: verifica che la prenotazione appartenga a questo dispositivo
+        if (!isMyBooking(selectedDateStr, slot, removedName)) {
+          alert("You can only cancel your own booking.");
+          return;
+        }
+
+        if (!confirm(`Cancel booking for ${removedName}?`)) return;
+
         currentList.splice(index, 1);
         cachedBookings[selectedDateStr][slot] = currentList;
 
         await saveDateSlotToFirebase(selectedDateStr, slot, currentList);
+        
+        // Rimuove il permesso dal localStorage
+        removeMyBookingMark(selectedDateStr, slot, removedName);
+        
         sendNotification("CANCELLAZIONE", removedName, selectedDateStr, slot);
         renderSlots();
       }
@@ -439,12 +480,15 @@
           </div>
 
           <ul class="attendees-list">
-            ${list.map((name, i) => `
-              <li class="attendee-item">
-                <span>👤 ${name}</span>
-                <button class="btn-cancel" onclick="removeBooking('${slot}', ${i})">Cancel</button>
-              </li>
-            `).join('')}
+            ${list.map((name, i) => {
+              const canCancel = isMyBooking(selectedDateStr, slot, name);
+              return `
+                <li class="attendee-item">
+                  <span>👤 ${name} ${canCancel ? '<small style="color:#38bdf8;">(You)</small>' : ''}</span>
+                  ${canCancel ? `<button class="btn-cancel" onclick="removeBooking('${slot}', ${i})">Cancel</button>` : ''}
+                </li>
+              `;
+            }).join('')}
           </ul>
         `;
         container.appendChild(card);
