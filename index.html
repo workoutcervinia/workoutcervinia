@@ -26,6 +26,19 @@
     header h1 { font-size: 1.8rem; margin-bottom: 8px; color: #fff; }
     header p { color: var(--subtext); font-size: 0.95rem; }
 
+    .min-notice {
+      display: inline-block;
+      margin-top: 8px;
+      padding: 4px 12px;
+      background: rgba(56, 189, 248, 0.12);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      color: #38bdf8;
+      border-radius: 20px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      letter-spacing: 0.3px;
+    }
+
     .admin-toggle {
       position: absolute;
       top: 0;
@@ -106,13 +119,78 @@
     .slot-header {
       display: flex;
       justify-content: space-between;
-      align-items: center;
+      align-items: flex-start;
       margin-bottom: 12px;
       border-bottom: 1px solid #334155;
-      padding-bottom: 8px;
+      padding-bottom: 10px;
+    }
+
+    .time-block {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
     }
 
     .time { font-size: 1.2rem; font-weight: bold; }
+
+    /* --- STILI SEMAFORO --- */
+    .traffic-light {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      padding: 3px 8px;
+      border-radius: 6px;
+      width: fit-content;
+    }
+
+    .traffic-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      display: inline-block;
+    }
+
+    .status-red {
+      background: rgba(239, 68, 68, 0.12);
+      color: #fca5a5;
+      border: 1px solid rgba(239, 68, 68, 0.3);
+    }
+    .status-red .traffic-dot {
+      background-color: #ef4444;
+      box-shadow: 0 0 6px #ef4444;
+    }
+
+    .status-yellow {
+      background: rgba(245, 158, 11, 0.12);
+      color: #fcd34d;
+      border: 1px solid rgba(245, 158, 11, 0.3);
+    }
+    .status-yellow .traffic-dot {
+      background-color: #f59e0b;
+      box-shadow: 0 0 6px #f59e0b;
+    }
+
+    .status-green {
+      background: rgba(34, 197, 94, 0.15);
+      color: #86efac;
+      border: 1px solid rgba(34, 197, 94, 0.35);
+    }
+    .status-green .traffic-dot {
+      background-color: #22c55e;
+      box-shadow: 0 0 6px #22c55e;
+    }
+
+    .status-off {
+      background: rgba(148, 163, 184, 0.1);
+      color: #94a3b8;
+      border: 1px solid rgba(148, 163, 184, 0.2);
+    }
+    .status-off .traffic-dot {
+      background-color: #64748b;
+    }
+
     .badge { background: #334155; padding: 4px 10px; border-radius: 20px; font-size: 0.8rem; }
     .badge.full { background: #991b1b; color: #fecaca; }
 
@@ -176,6 +254,7 @@
     <button id="admin-btn" class="admin-toggle" onclick="toggleAdminMode()" title="Admin Access">🔒</button>
     <h1>Workout Cervinia 🏔️</h1>
     <p>Select day and time slot for upcoming workout sessions.</p>
+    <div class="min-notice">Min 2 persons per class</div>
   </header>
 
   <div class="container">
@@ -198,7 +277,7 @@
     const EMAILJS_SERVICE_ID = "service_fqd23dt";
     const EMAILJS_TEMPLATE_ID = "template_gzhcw2w";
 
-    // --- PIN SUPERUSER (Modificalo con la tua password preferita) ---
+    // --- PIN SUPERUSER ---
     const ADMIN_PIN = "cervinia2026";
 
     emailjs.init(EMAILJS_PUBLIC_KEY);
@@ -217,6 +296,7 @@
     }
 
     const MAX_CAPACITY = 6;
+    const MIN_CAPACITY = 2;
     const SLOTS = ["14:00", "16:30", "17:30", "18:30"];
 
     // --- 1. DATE SPECIFICHE BLOCCATE (YYYY-MM-DD) ---
@@ -243,7 +323,7 @@
 
     // --- 3. ORARI SPECIFICI BLOCCATI PER DATA (YYYY-MM-DD: ["HH:MM"]) ---
     const BLOCKED_SLOTS = {
-      "2026-12-13": ["14:00"]
+      "2026-12-08": ["14:00"]
     };
 
     let selectedDateStr = "";
@@ -474,7 +554,6 @@
         const removedName = currentList[index];
         if (!removedName) return;
 
-        // Permette la cancellazione se è una propria prenotazione OPPURE se è attiva la modalità Admin
         if (!isMyBooking(selectedDateStr, slot, removedName) && !isAdmin) {
           alert("You can only cancel your own booking.");
           return;
@@ -494,6 +573,39 @@
         sendNotification(actionLabel, removedName, selectedDateStr, slot);
         renderSlots();
       }
+    }
+
+    function getTrafficLightHTML(count, isSlotBlocked) {
+      if (isSlotBlocked) {
+        return `
+          <div class="traffic-light status-off">
+            <span class="traffic-dot"></span>
+            <span>Session Cancelled</span>
+          </div>
+        `;
+      }
+      if (count >= MIN_CAPACITY) {
+        return `
+          <div class="traffic-light status-green">
+            <span class="traffic-dot"></span>
+            <span>Class Confirmed</span>
+          </div>
+        `;
+      }
+      if (count === 1) {
+        return `
+          <div class="traffic-light status-yellow">
+            <span class="traffic-dot"></span>
+            <span>1 more needed to confirm (1/${MIN_CAPACITY})</span>
+          </div>
+        `;
+      }
+      return `
+        <div class="traffic-light status-red">
+          <span class="traffic-dot"></span>
+          <span>Not confirmed yet (0/${MIN_CAPACITY})</span>
+        </div>
+      `;
     }
 
     function renderSlots() {
@@ -521,7 +633,10 @@
         card.className = 'slot-card';
         card.innerHTML = `
           <div class="slot-header">
-            <span class="time">${slot}</span>
+            <div class="time-block">
+              <span class="time">${slot}</span>
+              ${getTrafficLightHTML(list.length, isSlotBlocked)}
+            </div>
             <span class="badge ${isFull ? 'full' : ''}">
               ${isSlotBlocked ? 'Not Available' : (isFull ? 'Fully Booked' : `${available} spots available`)}
             </span>
