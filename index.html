@@ -22,9 +22,27 @@
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
     body { background-color: var(--bg); color: var(--text); padding: 20px 15px; min-height: 100vh; }
     
-    header { text-align: center; margin-bottom: 20px; }
+    header { text-align: center; margin-bottom: 20px; position: relative; max-width: 500px; margin-left: auto; margin-right: auto; }
     header h1 { font-size: 1.8rem; margin-bottom: 8px; color: #fff; }
     header p { color: var(--subtext); font-size: 0.95rem; }
+
+    .admin-toggle {
+      position: absolute;
+      top: 0;
+      right: 0;
+      background: transparent;
+      border: 1px solid #334155;
+      color: var(--subtext);
+      padding: 5px 8px;
+      border-radius: 6px;
+      font-size: 0.8rem;
+      cursor: pointer;
+    }
+    .admin-toggle.active {
+      border-color: #f59e0b;
+      color: #f59e0b;
+      background: rgba(245, 158, 11, 0.1);
+    }
 
     .container { max-width: 500px; margin: 0 auto; display: grid; gap: 15px; }
 
@@ -155,6 +173,7 @@
 <body>
 
   <header>
+    <button id="admin-btn" class="admin-toggle" onclick="toggleAdminMode()" title="Admin Access">🔒</button>
     <h1>Workout Cervinia 🏔️</h1>
     <p>Select day and time slot for upcoming workout sessions.</p>
   </header>
@@ -178,6 +197,9 @@
     const EMAILJS_PUBLIC_KEY = "puwNNWhFY_Bn07wU6";
     const EMAILJS_SERVICE_ID = "service_fqd23dt";
     const EMAILJS_TEMPLATE_ID = "template_gzhcw2w";
+
+    // --- PIN SUPERUSER (Modificalo con la tua password preferita) ---
+    const ADMIN_PIN = "cervinia2026";
 
     emailjs.init(EMAILJS_PUBLIC_KEY);
 
@@ -226,6 +248,40 @@
 
     let selectedDateStr = "";
     let cachedBookings = {};
+    let isAdmin = localStorage.getItem("wc_is_admin") === "true";
+
+    // --- GESTIONE MODALITÀ ADMIN ---
+    function updateAdminUI() {
+      const btn = document.getElementById('admin-btn');
+      if (isAdmin) {
+        btn.classList.add('active');
+        btn.innerHTML = '🔓 Admin';
+      } else {
+        btn.classList.remove('active');
+        btn.innerHTML = '🔒';
+      }
+    }
+
+    function toggleAdminMode() {
+      if (isAdmin) {
+        if (confirm("Disattivare la modalità Admin?")) {
+          isAdmin = false;
+          localStorage.removeItem("wc_is_admin");
+          updateAdminUI();
+          renderSlots();
+        }
+      } else {
+        const enteredPin = prompt("Inserisci il PIN Superuser:");
+        if (enteredPin === ADMIN_PIN) {
+          isAdmin = true;
+          localStorage.setItem("wc_is_admin", "true");
+          updateAdminUI();
+          renderSlots();
+        } else if (enteredPin !== null) {
+          alert("PIN errato.");
+        }
+      }
+    }
 
     // --- GESTIONE PROPRIETÀ PRENOTAZIONI TRAMITE LOCALSTORAGE ---
     function getStorageKey(dateStr, slot, name) {
@@ -383,7 +439,6 @@
         ? cachedBookings[selectedDateStr][slot]
         : Object.values(cachedBookings[selectedDateStr][slot]);
 
-      // Evita duplicati con lo stesso nome nello stesso slot
       const alreadyBooked = currentList.some(existingName => existingName.trim().toLowerCase() === name.toLowerCase());
       if (alreadyBooked) {
         alert("This name is already registered for this time slot.");
@@ -397,10 +452,7 @@
         cachedBookings[selectedDateStr][slot] = currentList;
         
         await saveDateSlotToFirebase(selectedDateStr, slot, currentList);
-        
-        // Salva il permesso di cancellazione sul browser dell'utente
         markAsMyBooking(selectedDateStr, slot, name);
-        
         sendNotification("NUOVA PRENOTAZIONE", name, selectedDateStr, slot);
         
         input.value = '';
@@ -422,8 +474,8 @@
         const removedName = currentList[index];
         if (!removedName) return;
 
-        // Controllo di sicurezza: verifica che la prenotazione appartenga a questo dispositivo
-        if (!isMyBooking(selectedDateStr, slot, removedName)) {
+        // Permette la cancellazione se è una propria prenotazione OPPURE se è attiva la modalità Admin
+        if (!isMyBooking(selectedDateStr, slot, removedName) && !isAdmin) {
           alert("You can only cancel your own booking.");
           return;
         }
@@ -434,11 +486,12 @@
         cachedBookings[selectedDateStr][slot] = currentList;
 
         await saveDateSlotToFirebase(selectedDateStr, slot, currentList);
-        
-        // Rimuove il permesso dal localStorage
         removeMyBookingMark(selectedDateStr, slot, removedName);
         
-        sendNotification("CANCELLAZIONE", removedName, selectedDateStr, slot);
+        const actionLabel = isAdmin && !isMyBooking(selectedDateStr, slot, removedName)
+          ? "CANCELLAZIONE (ADMIN)"
+          : "CANCELLAZIONE";
+        sendNotification(actionLabel, removedName, selectedDateStr, slot);
         renderSlots();
       }
     }
@@ -481,10 +534,11 @@
 
           <ul class="attendees-list">
             ${list.map((name, i) => {
-              const canCancel = isMyBooking(selectedDateStr, slot, name);
+              const isMine = isMyBooking(selectedDateStr, slot, name);
+              const canCancel = isMine || isAdmin;
               return `
                 <li class="attendee-item">
-                  <span>👤 ${name} ${canCancel ? '<small style="color:#38bdf8;">(You)</small>' : ''}</span>
+                  <span>👤 ${name} ${isMine ? '<small style="color:#38bdf8;">(You)</small>' : ''}</span>
                   ${canCancel ? `<button class="btn-cancel" onclick="removeBooking('${slot}', ${i})">Cancel</button>` : ''}
                 </li>
               `;
@@ -496,6 +550,7 @@
     }
 
     document.addEventListener('DOMContentLoaded', () => {
+      updateAdminUI();
       renderDaysSelector();
     });
   </script>
