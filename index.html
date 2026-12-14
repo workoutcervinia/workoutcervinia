@@ -64,6 +64,7 @@
       border-radius: 12px;
       padding: 16px;
       border: 1px solid #334155;
+      overflow: hidden;
     }
 
     .step-title {
@@ -73,17 +74,40 @@
       color: #38bdf8;
       display: flex;
       align-items: center;
-      gap: 8px;
+      justify-content: space-between;
     }
 
+    .scroll-hint {
+      font-size: 0.75rem;
+      color: var(--subtext);
+      font-weight: normal;
+    }
+
+    /* Carosello orizzontale per le date */
     .days-grid {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
+      display: flex;
       gap: 8px;
+      overflow-x: auto;
+      padding-bottom: 6px;
+      scroll-behavior: smooth;
+      -webkit-overflow-scrolling: touch;
+    }
+
+    .days-grid::-webkit-scrollbar {
+      height: 5px;
+    }
+    .days-grid::-webkit-scrollbar-track {
+      background: #0f172a;
+      border-radius: 4px;
+    }
+    .days-grid::-webkit-scrollbar-thumb {
+      background: #334155;
+      border-radius: 4px;
     }
 
     .day-btn {
-      padding: 12px 4px;
+      flex: 0 0 82px;
+      padding: 12px 6px;
       background: #0f172a;
       border: 1px solid #475569;
       color: white;
@@ -94,9 +118,10 @@
       display: flex;
       flex-direction: column;
       gap: 4px;
+      transition: background 0.15s, border-color 0.15s;
     }
 
-    .day-btn .day-label { font-size: 1rem; color: #38bdf8; }
+    .day-btn .day-label { font-size: 0.95rem; color: #38bdf8; }
     .day-btn .day-date { font-size: 0.82rem; color: var(--subtext); }
 
     .day-btn:hover:not(:disabled) { background: #334155; }
@@ -259,7 +284,10 @@
 
   <div class="container">
     <div class="step-card">
-      <div class="step-title">Select Available Day</div>
+      <div class="step-title">
+        <span>Select Available Day</span>
+        <span class="scroll-hint">Swipe →</span>
+      </div>
       <div id="days-container" class="days-grid"></div>
     </div>
 
@@ -298,6 +326,10 @@
     const MAX_CAPACITY = 6;
     const MIN_CAPACITY = 2;
     const SLOTS = ["14:00", "15:30", "16:30", "17:30", "18:30"];
+
+    // --- DATA MASSIMA CAROSELLO FESTIVITÀ ---
+    const HOLIDAY_END_DATE = new Date(2027, 0, 10); // 10 Gennaio 2027 (mese 0 = Gennaio)
+    HOLIDAY_END_DATE.setHours(0, 0, 0, 0);
 
     // --- 1. DATE SPECIFICHE BLOCCATE (YYYY-MM-DD) ---
     const BLOCKED_DATES = [
@@ -392,35 +424,50 @@
       const today = new Date();
       today.setHours(0, 0, 0, 0);
 
-      const currentDay = today.getDay();
       const daysMap = new Map();
 
-      if (currentDay === 0) {
-        const sunday = new Date(today);
-        const nextSaturday = new Date(today);
-        nextSaturday.setDate(today.getDate() + 6);
+      // Se siamo prima del 10 gennaio 2027, mostra tutti i weekend e le date extra fino al 10 gennaio
+      if (today <= HOLIDAY_END_DATE) {
+        const cursor = new Date(today);
+        while (cursor <= HOLIDAY_END_DATE) {
+          const dayOfWeek = cursor.getDay(); // 0 = Dom, 6 = Sab
+          const dateStr = formatDate(cursor);
 
-        daysMap.set(formatDate(sunday), sunday);
-        daysMap.set(formatDate(nextSaturday), nextSaturday);
+          if (dayOfWeek === 6 || dayOfWeek === 0 || EXTRA_DATES.includes(dateStr)) {
+            daysMap.set(dateStr, new Date(cursor));
+          }
+          cursor.setDate(cursor.getDate() + 1);
+        }
       } else {
-        const daysUntilSaturday = 6 - currentDay;
-        const saturday = new Date(today);
-        saturday.setDate(today.getDate() + daysUntilSaturday);
+        // Comportamento standard dopo il 10 gennaio
+        const currentDay = today.getDay();
+        if (currentDay === 0) {
+          const sunday = new Date(today);
+          const nextSaturday = new Date(today);
+          nextSaturday.setDate(today.getDate() + 6);
 
-        const sunday = new Date(saturday);
-        sunday.setDate(saturday.getDate() + 1);
+          daysMap.set(formatDate(sunday), sunday);
+          daysMap.set(formatDate(nextSaturday), nextSaturday);
+        } else {
+          const daysUntilSaturday = 6 - currentDay;
+          const saturday = new Date(today);
+          saturday.setDate(today.getDate() + daysUntilSaturday);
 
-        daysMap.set(formatDate(saturday), saturday);
-        daysMap.set(formatDate(sunday), sunday);
-      }
+          const sunday = new Date(saturday);
+          sunday.setDate(saturday.getDate() + 1);
 
-      for (let i = 0; i < 10; i++) {
-        const checkDate = new Date(today);
-        checkDate.setDate(today.getDate() + i);
-        const dateStr = formatDate(checkDate);
+          daysMap.set(formatDate(saturday), saturday);
+          daysMap.set(formatDate(sunday), sunday);
+        }
 
-        if (EXTRA_DATES.includes(dateStr)) {
-          daysMap.set(dateStr, checkDate);
+        for (let i = 0; i < 10; i++) {
+          const checkDate = new Date(today);
+          checkDate.setDate(today.getDate() + i);
+          const dateStr = formatDate(checkDate);
+
+          if (EXTRA_DATES.includes(dateStr)) {
+            daysMap.set(dateStr, checkDate);
+          }
         }
       }
 
@@ -485,7 +532,7 @@
         }
 
         btn.innerHTML = `
-          <span class="day-label">${displayDayName} ${isBlocked ? '(Unavailable)' : ''}</span>
+          <span class="day-label">${displayDayName} ${isBlocked ? '(Off)' : ''}</span>
           <span class="day-date">${displayDate}</span>
         `;
 
